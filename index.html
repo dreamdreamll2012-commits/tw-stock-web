@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#0d1117"><title>已上鎖</title>
+<style>html,body{margin:0;background:#0d1117;color:#e6edf3;font:16px/1.6 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif}main{max-width:420px;margin:0 auto;padding:22vh 20px 40px}input[type=password]{box-sizing:border-box;width:100%;padding:12px;font-size:16px;border-radius:12px;border:1px solid #2a313c;background:#161b22;color:#e6edf3}button{margin-top:12px;width:100%;padding:12px;font-size:16px;border:0;border-radius:12px;background:#2f6fe0;color:#fff}button:disabled{opacity:.5}label{display:block;margin-top:12px}p{color:#9aa4af;font-size:14px}</style></head>
+<body><main><div id="m">開啟中…</div></main>
+<script>(function(){"use strict";
+const T=new TextEncoder,S=crypto.subtle,mac=async(k,m)=>new Uint8Array(await S.sign("HMAC",await S.importKey("raw",k,{name:"HMAC",hash:"SHA-256"},false,["sign"]),m));
+const hex=u=>Array.from(u,b=>b.toString(16).padStart(2,"0")).join(""),u8=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const join=(...a)=>{const o=new Uint8Array(a.reduce((n,x)=>n+x.length,0));let i=0;for(const x of a){o.set(x,i);i+=x.length}return o};
+const sub={},subkey=(K,l)=>sub[l]??=mac(K,T.encode(l)),nm=async(K,p)=>hex(await mac(await subkey(K,"name"),T.encode(p))).slice(0,40);
+async function op(K,p,buf){
+  const b=new Uint8Array(buf),n=b.slice(4,20),t=b.slice(20,52),c=b.slice(52);
+  if(b.length<52||b[0]!==83||b[1]!==49)throw Error("格式不對");
+  const m=await mac(await subkey(K,"mac"),join(T.encode(p),new Uint8Array(1),n,c));let bad=0;for(let i=0;i<32;i++)bad|=m[i]^t[i];if(bad)throw Error("內容對不上");
+  const hk=await S.importKey("raw",await subkey(K,"enc"),"HKDF",false,["deriveBits"]),o=new Uint8Array(c.length),N=16320;
+  await Promise.all(Array.from({length:Math.ceil(c.length/N)},async(_,i)=>{const w=new Uint8Array(4);new DataView(w.buffer).setUint32(0,i);const e=Math.min(c.length,(i+1)*N),z=new Uint8Array(await S.deriveBits({name:"HKDF",hash:"SHA-512",salt:n,info:w},hk,(e-i*N)*8));for(let j=i*N;j<e;j++)o[j]=c[j]^z[j-i*N]}));
+  return new Uint8Array(await new Response(new Blob([o]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+}
+function hook(K){
+  const F=window.__f1135||(window.__f1135=window.fetch.bind(window));
+  window.fetch=async(u,o)=>{if(typeof u!=="string"||!u.startsWith("data/"))return F(u,o);const i=u.indexOf("?"),p=i<0?u:u.slice(0,i),r=await F("d/"+await nm(K,p)+(i<0?"":u.slice(i)),o);if(!r.ok)return r;return new Response(await op(K,p,await r.arrayBuffer()),{status:200,headers:{"Content-Type":"application/json"}})};
+}
+const M=document.getElementById("m"),G=k=>{try{const x=localStorage.getItem(k);return x==null?null:JSON.parse(x)}catch(e){return null}},P=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch(e){}},b64=u=>btoa(String.fromCharCode(...u));
+async function unwrap(secret,z){
+  const s=u8(z.salt),n=u8(z.nonce),c=u8(z.data),k=new Uint8Array(await S.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:s,iterations:z.rounds},await S.importKey("raw",T.encode(secret),"PBKDF2",false,["deriveBits"]),512)),t=u8(z.mac),m=await mac(k.slice(32),join(s,n,c));
+  let bad=0;for(let i=0;i<32;i++)bad|=m[i]^t[i];if(bad)return null;
+  const o=new Uint8Array(c.length);for(let i=0;i*32<c.length;i++){const w=new Uint8Array(8);new DataView(w.buffer).setUint32(4,i);const e=await mac(k.slice(0,32),join(n,w));for(let j=0;j<32&&i*32+j<c.length;j++)o[i*32+j]=c[i*32+j]^e[j]}
+  return u8(JSON.parse(await new Response(new Blob([o]).stream().pipeThrough(new DecompressionStream("deflate"))).text()).k);
+}
+const good=async(K,z)=>K&&K.length===64&&hex(await mac(K,T.encode("check")))===z.check;
+let tokIn=null;
+async function start(K,keep){
+  M.textContent="開啟中…";const r=await fetch("d/"+await nm(K,"index.html")+"?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw Error("讀不到網頁（"+r.status+"）");
+  const h=new TextDecoder().decode(await op(K,"index.html",await r.arrayBuffer()));if(keep){P("sitekey1135",b64(K));if(tokIn)P("ghtoken",tokIn)}window.__k1135=K;document.open();document.write(h);document.close();
+}
+async function tryKey(v,z){
+  const s=v.trim();for(const [w,p] of [[z.token,"site1135|"],[z.pw,""]])if(w){const K=await unwrap(p+(p?s:v),w).catch(()=>null);if(await good(K,z)){if(p)tokIn=s;return K}}return null;
+}
+function ask(z){
+  M.innerHTML='<form id="f"><b>🔒 這個網站已上鎖</b><p id="h"></p><input id="p" type="password" autocomplete="current-password" aria-label="密碼或 GitHub token"><label><input type="checkbox" id="r" checked> 記住這台裝置</label><button id="b">打開</button><p id="e" role="status"></p></form>';
+  document.getElementById("h").textContent=z.pw?"輸入你設定的密碼，或貼上 GitHub token。用 token 進來，這台就能改持股；用密碼進來只能看。":"貼上 GitHub token。也可以在電腦點「設定密碼頁」，設一組自己的密碼。";
+  document.getElementById("f").onsubmit=async ev=>{ev.preventDefault();const v=document.getElementById("p").value,e=document.getElementById("e"),b=document.getElementById("b"),keep=document.getElementById("r").checked;if(!v)return;b.disabled=true;e.textContent="解鎖中…";
+    try{const K=await tryKey(v,z);if(!K){e.textContent="不對，再試一次";b.disabled=false;return}await start(K,keep)}catch(x){const q=document.getElementById("e");if(q){q.textContent="打不開："+x.message;b.disabled=false}else M.textContent="打不開："+x.message}};
+}
+(async()=>{
+  if(!(window.crypto&&crypto.subtle&&window.DecompressionStream)){M.textContent="這個瀏覽器太舊，打不開，請更新系統。";return}
+  let z;try{const r=await fetch("key.json?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw 0;z=await r.json()}catch(e){M.innerHTML="連不到網站，請檢查網路。<button onclick='location.reload()'>再試一次</button>";return}
+  try{
+    const s=G("sitekey1135");if(typeof s==="string"){let K=null;try{K=u8(s)}catch(e){}if(await good(K,z))return await start(K,true);P("sitekey1135",null)}
+    const t=G("ghtoken");if(typeof t==="string"&&t){M.textContent="自動解鎖中…";const K=z.token?await unwrap("site1135|"+t.trim(),z.token).catch(()=>null):null;if(await good(K,z))return await start(K,true)}
+  }catch(e){M.innerHTML="";M.textContent="打不開："+e.message+"。可能剛好在更新，過 1～2 分鐘再重新整理。";return}
+  ask(z);
+})();
+})();</script></body></html>
